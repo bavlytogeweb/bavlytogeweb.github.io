@@ -1607,12 +1607,7 @@
       state.isRunning = true;
       state.lastTickMs = Date.now();
       updateStartPauseButtonUI();
-
-      await triggerStreakOnSessionStart();
-
-      const subj = ((byId("sessionSubjectInput")?.value) || "").trim();
-      await persistCurrentUser({ isStudying: true, activeSubject: subj });
-
+      updateTimerDisplay();
       timerInterval = setInterval(() => {
         const now = Date.now();
         const deltaSec = Math.floor((now - state.lastTickMs) / 1000);
@@ -1623,13 +1618,29 @@
           } else {
             state.remainingSeconds = Math.max(0, state.remainingSeconds - deltaSec);
             if (state.remainingSeconds === 0) {
-              pauseTimer(true);
+              void pauseTimer(true);
               showToast(state.lang === "en" ? "Pomodoro finished! Save your session." : "انتهى وقت البومودورو! احفظ جلستك الآن.", "success");
             }
           }
           updateTimerDisplay();
         }
       }, 250);
+
+      // Start counting locally first; a slow or unavailable database must not
+      // block the timer from starting.
+      void (async () => {
+        try {
+          await triggerStreakOnSessionStart();
+          if (!state.isRunning) return;
+          const subj = ((byId("sessionSubjectInput")?.value) || "").trim();
+          await persistCurrentUser({ isStudying: true, activeSubject: subj });
+        } catch (err) {
+          console.error("Could not sync timer start:", err);
+          showToast(state.lang === "en"
+            ? "Timer is running, but Supabase could not sync right now."
+            : "المؤقت يعمل، لكن تعذرت المزامنة مع Supabase حالياً.", "error");
+        }
+      })();
     }
 
     async function pauseTimer(syncCloud = true) {
@@ -1641,7 +1652,14 @@
       }
       updateStartPauseButtonUI();
       if (syncCloud && state.currentUser) {
-        await persistCurrentUser({ isStudying: false, activeSubject: "" });
+        try {
+          await persistCurrentUser({ isStudying: false, activeSubject: "" });
+        } catch (err) {
+          console.error("Could not sync timer pause:", err);
+          showToast(state.lang === "en"
+            ? "Timer paused, but Supabase could not sync right now."
+            : "تم إيقاف المؤقت، لكن تعذرت المزامنة مع Supabase حالياً.", "error");
+        }
       }
     }
 
